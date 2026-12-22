@@ -115,9 +115,14 @@ def delete_keys_cas(keys_to_delete: typing.List[str]) -> bool:
     tries = 0
     while result is False and tries < 100:
         try:
-            remembered_urls, cas_token = cache._cache.gets(REMEMBERED_URLS_KEY)
+            cached = cache._cache.gets(REMEMBERED_URLS_KEY)
         except AttributeError:
             return False
+        # pymemcache returns None instead of a tuple when memcached is
+        # unreachable and `ignore_exc` is on.
+        if cached is None:
+            return False
+        remembered_urls, cas_token = cached
         if remembered_urls is None:
             return False
         remembered_urls = delete_keys(keys_to_delete, remembered_urls)

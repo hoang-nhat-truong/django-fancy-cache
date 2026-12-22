@@ -4,6 +4,7 @@ See https://github.com/django/django/blob/main/django/middleware/cache.py
 """
 import functools
 import logging
+import random
 import time
 import typing
 
@@ -31,6 +32,12 @@ LOGGER = logging.getLogger(__name__)
 USE_MEMCACHED_CAS = getattr(
     settings, "FANCY_USE_MEMCACHED_CHECK_AND_SET", False
 )
+
+# Every try loads and rewrites the whole remembered URLs dictionary, so many
+# processes retrying at once can use up the CPU.
+MAX_CAS_TRIES = 10
+CAS_BACKOFF_SECONDS = 0.05
+MAX_CAS_BACKOFF_SECONDS = 0.5
 
 
 class RequestPath(object):
@@ -203,15 +210,26 @@ class FancyUpdateCacheMiddleware(UpdateCacheMiddleware):
         See Issue #7: https://github.com/peterbe/django-fancy-cache/issues/7.
         """
         result = False
-        tries = 0  # Make sure an unexpected error doesn't cause a loop
-        while result is False and tries <= 100:
-            try:
-                remembered_urls, cas_token = self.cache._cache.gets(
-                    REMEMBERED_URLS_KEY
+        tries = 0
+        while result is False and tries < MAX_CAS_TRIES:
+            if tries:
+                # Another process won the race. Wait a random time so that
+                # the processes that lost don't all collide again.
+                backoff = min(
+                    MAX_CAS_BACKOFF_SECONDS, CAS_BACKOFF_SECONDS * 2**tries
                 )
+                time.sleep(random.uniform(0, backoff))
+            try:
+                cached = self.cache._cache.gets(REMEMBERED_URLS_KEY)
             except AttributeError:
                 return False
 
+            # pymemcache returns None instead of a tuple when memcached is
+            # unreachable and `ignore_exc` is on.
+            if cached is None:
+                return False
+
+            remembered_urls, cas_token = cached
             if remembered_urls is None:
                 return False
 
