@@ -220,12 +220,16 @@ class FancyUpdateCacheMiddleware(UpdateCacheMiddleware):
                 )
                 time.sleep(random.uniform(0, backoff))
             try:
-                remembered_urls, cas_token = self.cache._cache.gets(
-                    REMEMBERED_URLS_KEY
-                )
+                cached = self.cache._cache.gets(REMEMBERED_URLS_KEY)
             except AttributeError:
                 return False
 
+            # pymemcache returns None instead of a tuple when memcached is
+            # unreachable and `ignore_exc` is on.
+            if cached is None:
+                return False
+
+            remembered_urls, cas_token = cached
             if remembered_urls is None:
                 return False
 

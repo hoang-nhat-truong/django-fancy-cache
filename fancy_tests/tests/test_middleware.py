@@ -7,6 +7,7 @@ from django.test.client import RequestFactory
 from nose.tools import eq_, ok_
 
 from fancy_cache.constants import REMEMBERED_URLS_KEY
+from fancy_cache.memory import delete_keys_cas
 from fancy_cache.middleware import FancyUpdateCacheMiddleware
 
 
@@ -36,6 +37,25 @@ class FakeMemcachedClient:
             return False
         self.store[key] = value
         return True
+
+
+class UnreachableMemcachedClient:
+    """
+    What pymemcache's HashClient returns with `ignore_exc=True` while
+    memcached is down.
+    """
+
+    def get(self, key, default=None):
+        return default
+
+    def set(self, key, value, timeout):
+        return False
+
+    def gets(self, key):
+        return None
+
+    def cas(self, key, value, token, timeout):
+        return False
 
 
 @mock.patch("fancy_cache.middleware.USE_MEMCACHED_CAS", True)
@@ -72,3 +92,13 @@ class TestRememberUrlCas(unittest.TestCase):
         key, expiration_time = client.store[REMEMBERED_URLS_KEY]["/anything"]
         eq_(key, "cache-key")
         ok_(expiration_time > time.time())
+
+    def test_unreachable_memcached_does_not_raise(self):
+        sleep = self.remember(UnreachableMemcachedClient())
+        eq_(sleep.call_count, 0)
+
+
+class TestDeleteKeysCas(unittest.TestCase):
+    def test_unreachable_memcached_does_not_raise(self):
+        with mock.patch.object(cache, "_cache", UnreachableMemcachedClient()):
+            eq_(delete_keys_cas(["/anything"]), False)
